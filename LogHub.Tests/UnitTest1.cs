@@ -58,6 +58,7 @@ public class LogProcessorTests
         // 4. Проверка дефолтного приоритета
         var parser = new JournaldParser();
         var record = parser.Parse("MESSAGE=Some text");
+        Assert.NotNull(record);
         Assert.Equal("Debug", record.Severity);
     }
 
@@ -67,6 +68,7 @@ public class LogProcessorTests
         // 5. Проверка дефолтного юнита
         var parser = new JournaldParser();
         var record = parser.Parse("PRIORITY=6 MESSAGE=Text");
+        Assert.NotNull(record);
         Assert.Contains("[Система]", record.Message);
     }
 
