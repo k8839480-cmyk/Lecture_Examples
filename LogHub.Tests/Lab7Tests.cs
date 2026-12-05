@@ -46,28 +46,33 @@ public class Lab7Tests
         Assert.Equal(1, pipeline.AcceptedCount);
     }
 
-    [Fact]
+[Fact]
     public void Chain_ConfigurationOrder_ChangesDeduplicationOutcome()
     {
         var now = DateTime.UtcNow;
         var factories = new Dictionary<string, Func<ILogFilterHandler>>
         {
             ["priority"] = () => new PriorityFilterHandler("Error"),
+            ["age"] = () => new AgeFilterHandler(TimeSpan.FromMinutes(5), () => now),
             ["dedup"] = () => new DuplicateFilterHandler()
         };
 
-        var lowPriorityEntry = new SimpleLogEntry { Date = now, Severity = "Debug", Unit = "api", Message = "heartbeat" };
-        var highPriorityEntry = new SimpleLogEntry { Date = now, Severity = "Critical", Unit = "api", Message = "heartbeat" };
+        // Запись с высоким приоритетом (Error), но устаревшая (20 минут назад)
+        var oldError1 = new SimpleLogEntry { Date = now.AddMinutes(-20), Severity = "Error", Unit = "api", Message = "timeout" };
+        var oldError2 = new SimpleLogEntry { Date = now.AddMinutes(-20), Severity = "Error", Unit = "api", Message = "timeout" };
+        // Свежая запись с тем же текстом и приоритетом
+        var freshError = new SimpleLogEntry { Date = now, Severity = "Error", Unit = "api", Message = "timeout" };
 
-        // Порядок 1: сначала priority -> Debug отсекается, dedup его не запоминает
-        var chainPrioFirst = FilterChainBuilder.BuildFromConfiguration(new[] { "priority", "dedup" }, factories)!;
-        Assert.False(chainPrioFirst.Handle(lowPriorityEntry));
-        Assert.True(chainPrioFirst.Handle(highPriorityEntry));
+        // Конфигурация 1: ["age", "dedup"] -> устаревшая запись отсекается до dedup, поэтому свежая проходит
+        var chainAgeFirst = FilterChainBuilder.BuildFromConfiguration(new[] { "age", "dedup" }, factories)!;
+        Assert.False(chainAgeFirst.Handle(oldError1));
+        Assert.True(chainAgeFirst.Handle(freshError));
 
-        // Порядок 2: сначала dedup -> Debug запоминается в хеше до отсечения по priority
-        var chainDedupFirst = FilterChainBuilder.BuildFromConfiguration(new[] { "dedup", "priority" }, factories)!;
-        Assert.False(chainDedupFirst.Handle(lowPriorityEntry));
-        Assert.False(chainDedupFirst.Handle(highPriorityEntry));
+        // Конфигурация 2: ["dedup", "age"] -> dedup срабатывает первым и запоминает (api|Error|timeout),
+        // поэтому свежая запись с тем же ключом уже считается дубликатом и отсекается!
+        var chainDedupFirst = FilterChainBuilder.BuildFromConfiguration(new[] { "dedup", "age" }, factories)!;
+        Assert.False(chainDedupFirst.Handle(oldError2));
+        Assert.False(chainDedupFirst.Handle(freshError));
     }
 
     // --- 2. Посетитель ---
