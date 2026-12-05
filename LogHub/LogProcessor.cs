@@ -1,46 +1,62 @@
 using System;
 using System.Collections.Generic;
+using LogHub.Import;
 using LogHub.Interfaces;
+using LogHub.Models;
 
 namespace LogHub;
 
 public class LogProcessor
 {
-    private readonly ILogParser _parser;
+    private readonly ILogParser? _parser;
     private readonly IEnumerable<ILogSink> _sinks;
+    private ILogImporter? _importer;
 
-    // Конструктор принимает любые классы, реализующие наши интерфейсы.
-    // Теперь добавить новый приёмник можно без изменения этого файла (OCP).
     public LogProcessor(ILogParser parser, IEnumerable<ILogSink> sinks)
     {
         _parser = parser;
         _sinks = sinks;
     }
 
-    // Метод принимает готовые строки, чтобы не зависеть от файловой системы.
+    public LogProcessor(ILogImporter importer, IEnumerable<ILogSink> sinks)
+    {
+        _importer = importer ?? throw new ArgumentNullException(nameof(importer));
+        _sinks = sinks ?? throw new ArgumentNullException(nameof(sinks));
+    }
+
+    public void SetImporter(ILogImporter importer)
+    {
+        _importer = importer ?? throw new ArgumentNullException(nameof(importer));
+    }
+
+    public IReadOnlyList<LogRecord> ImportAndProcess()
+    {
+        if (_importer is null)
+            throw new InvalidOperationException("Источник импорта (ILogImporter) не задан.");
+
+        var records = _importer.Import();
+        foreach (var record in records)
+        {
+            foreach (var sink in _sinks)
+            {
+                sink.Emit(record);
+            }
+        }
+
+        return records;
+    }
+
     public void ProcessLogs(IEnumerable<string> lines, string minSeverity)
     {
-        int minLevel = SeverityToInt(minSeverity);
-        int written = 0;
-        int skipped = 0;
+        if (_parser is null)
+            throw new InvalidOperationException("Парсер (ILogParser) не задан.");
 
+        int written = 0, skipped = 0;
         foreach (var line in lines)
         {
             var record = _parser.Parse(line);
-            
-            if (record == null)
-            {
-                skipped++;
-                continue;
-            }
+            if (record == null) { skipped++; continue; }
 
-            if (SeverityToInt(record.Severity) < minLevel)
-            {
-                skipped++;
-                continue;
-            }
-
-            // Отправляем лог во все подключенные приёмники (консоль, SQLite и т.д.)
             foreach (var sink in _sinks)
             {
                 sink.Emit(record);
@@ -49,18 +65,5 @@ public class LogProcessor
         }
 
         Console.WriteLine($"\n[Система] Обработка завершена. Записано: {written}, пропущено: {skipped}");
-    }
-
-    private static int SeverityToInt(string severity)
-    {
-        return severity switch
-        {
-            "Debug" => 0,
-            "Info" => 1,
-            "Warning" => 2,
-            "Error" => 3,
-            "Critical" => 4,
-            _ => 1
-        };
     }
 }
